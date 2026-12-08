@@ -1,6 +1,6 @@
 {
   "name": "skills",
-  "version": "0.1.0",
+  "version": "26.12.8-alpha.1436",
   "description": "Workspace > Skills: serve the agent skill shelf (~/.claude/skills and a writable store) live from disk over MCP and HTTP, search it in Thai or English, read any file, and add or register skills.",
   "entry": "./index.ts",
   "tier": "extra",

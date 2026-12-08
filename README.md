@@ -92,3 +92,5 @@ just install    # copy this checkout to ~/.arra/plugins/skills
 ```
 
 Files stay at 250 lines or fewer. The server side is `index.ts` plus `sk-*.ts`; the Studio page is `skills.mjs` and the `sk-*.mjs` modules listed in `plugin.json`.
+
+Versioning: CalVer `yy.m.d-alpha.HMM`, `just calver` to bump.
