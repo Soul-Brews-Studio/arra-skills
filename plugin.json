@@ -1,0 +1,46 @@
+{
+  "name": "skills",
+  "version": "0.1.0",
+  "description": "Workspace > Skills: serve the agent skill shelf (~/.claude/skills and a writable store) live from disk over MCP and HTTP, search it in Thai or English, read any file, and add or register skills.",
+  "entry": "./index.ts",
+  "tier": "extra",
+  "pages": [{ "path": "/map?view=skills", "mjs": "skills.mjs" }],
+  "ui": ["sk-css.mjs", "sk-form.mjs", "sk-list.mjs", "sk-reader.mjs", "sk-ui.mjs"],
+  "menu": [{ "section": "workspace", "label": "Skills", "path": "/map?view=skills" }],
+  "mcpTools": [
+    {
+      "name": "oracle_skills",
+      "group": "skills",
+      "handler": "skills",
+      "description": "The agent skill shelf of this machine, read live from disk. action=list (every skill: name, source, description, files, SKILL.md sha256), search (q, k=5: lexical, Thai or English), get (skill: SKILL.md text plus every file with size and sha256; with path, that one text file), add (inline: name, description, body, files; or from_path to register a folder of skills as a read-only source), remove (skill: store only, moved to tombstones), sources (op=list|add|remove).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "enum": ["list", "search", "get", "add", "remove", "sources"], "description": "What to do." },
+          "q": { "type": "string", "description": "search: what you want to do, in Thai or English." },
+          "k": { "type": "integer", "minimum": 1, "maximum": 50, "description": "search: how many results (default 5)." },
+          "skill": { "type": "string", "description": "get, remove: the skill's folder name." },
+          "path": { "type": "string", "description": "get: read this one file inside the skill (relative, no .., text only, 1 MB cap), e.g. references/guide.md." },
+          "name": { "type": "string", "description": "add: new skill name, ^[a-z0-9][a-z0-9-]{0,63}$." },
+          "description": { "type": "string", "description": "add: one line saying what the skill does and when to use it (required)." },
+          "body": { "type": "string", "description": "add: the SKILL.md text after the frontmatter." },
+          "files": { "type": "object", "additionalProperties": { "type": "string" }, "description": "add: extra files, relative path -> text." },
+          "overwrite": { "type": "boolean", "description": "add: replace a skill of the same name in the store (the old one moves to tombstones)." },
+          "from_path": { "type": "string", "description": "add: an absolute folder of skill folders to register as a new read-only source." },
+          "source_id": { "type": "string", "description": "list: only this source. sources add/remove: the source id." },
+          "op": { "type": "string", "enum": ["list", "add", "remove"], "description": "sources: list (default), add (with path or from_path) or remove (with source_id; unregisters only)." }
+        },
+        "required": ["action"]
+      }
+    }
+  ],
+  "apiRoutes": [
+    { "path": "/api/plugins/skills/list", "methods": ["GET"], "handler": "list" },
+    { "path": "/api/plugins/skills/search", "methods": ["GET"], "handler": "search" },
+    { "path": "/api/plugins/skills/get", "methods": ["GET"], "handler": "get" },
+    { "path": "/api/plugins/skills/file", "methods": ["GET"], "handler": "file" },
+    { "path": "/api/plugins/skills/add", "methods": ["POST"], "handler": "add" },
+    { "path": "/api/plugins/skills/remove", "methods": ["POST"], "handler": "remove" },
+    { "path": "/api/plugins/skills/sources", "methods": ["GET", "POST"], "handler": "sources" }
+  ]
+}

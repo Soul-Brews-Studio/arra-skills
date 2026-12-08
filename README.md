@@ -1,0 +1,94 @@
+# arra-skills
+
+arra serves the agent skill shelf of its own machine (`~/.claude/skills` plus a writable store) over MCP and HTTP, read live from disk, searchable in Thai or English, and lets an agent add or register skills. Workspace > **Skills** is the Studio page.
+
+## Install
+
+```
+maw plugin install Soul-Brews-Studio/arra-skills
+arra plugin install Soul-Brews-Studio/arra-skills
+```
+
+Update: `maw plugin update skills`
+
+No restart: the plugin lands in `~/.arra/plugins/skills`, the **Skills** tab appears under Workspace (`/skills`), and the MCP tool `oracle_skills` shows in `tools/list`. Needs Bun (for `Bun.YAML` and `bun test`).
+
+## Quick start
+
+Nothing to configure: the defaults read `~/.claude/skills` and write only to `~/.arra/skills/store/`.
+
+MCP (one tool, `oracle_skills`, the field `action` picks what it does):
+
+```
+oracle_skills {"action":"list"}
+oracle_skills {"action":"search","q":"วาด ascii diagram","k":3}
+oracle_skills {"action":"get","skill":"ascii-diagram"}
+oracle_skills {"action":"get","skill":"ascii-diagram","path":"references/guide.md"}
+oracle_skills {"action":"add","name":"my-skill","description":"Does X. Use when Y.","body":"# My skill\n\nSteps...","files":{"refs/a.md":"text"}}
+oracle_skills {"action":"add","from_path":"/path/to/folder-of-skills","source_id":"team"}
+oracle_skills {"action":"remove","skill":"my-skill"}
+oracle_skills {"action":"sources","op":"list"}
+```
+
+HTTP (the same functions; arra on `127.0.0.1:47778` by default):
+
+```
+curl -s 'http://127.0.0.1:47778/api/plugins/skills/list'
+curl -s 'http://127.0.0.1:47778/api/plugins/skills/search?q=worktree&k=3'
+curl -s 'http://127.0.0.1:47778/api/plugins/skills/get?skill=ascii-diagram'
+curl -s 'http://127.0.0.1:47778/api/plugins/skills/file?skill=ascii-diagram&path=SKILL.md'
+curl -s -X POST 'http://127.0.0.1:47778/api/plugins/skills/add' -H 'content-type: application/json' \
+  -d '{"name":"my-skill","description":"Does X. Use when Y.","body":"# My skill"}'
+curl -s -X POST 'http://127.0.0.1:47778/api/plugins/skills/remove' -H 'content-type: application/json' -d '{"skill":"my-skill"}'
+curl -s 'http://127.0.0.1:47778/api/plugins/skills/sources'
+```
+
+| action / route | input | answers |
+|---|---|---|
+| `list` | `source_id` (optional) | every skill: name, source, path, description, files (SKILL.md first), SKILL.md size and sha256, other frontmatter under `meta`, `warnings`; plus `sources` and `shadowed` |
+| `search` | `q`, `k` (default 5, at most 50) | top skills with `score` and which fields matched (`name`, `description`, `body`) |
+| `get` | `skill`, optional `path` | the skill, its SKILL.md text as `content`, every file with size and sha256; with `path`, that one text file |
+| `file` (HTTP) | `skill`, `path` | one text file of a skill: `content`, size, sha256 |
+| `add` | `name`, `description`, `body`, `files`, `overwrite`; or `from_path` | inline: writes `<store>/<name>/SKILL.md`; `from_path`: registers a read-only source |
+| `remove` | `skill` | store skills only; moves the folder to `tombstones/` and returns that path |
+| `sources` | `op` = `list` / `add` (`path` or `from_path`, `source_id`) / `remove` (`source_id`) | the registered shelves; `remove` only unregisters |
+
+Errors come back as `{"ok":false,"error":"..."}` with the status (400 bad input, 403 refused, 404 not found, 409 name taken, 413 over 1 MB, 415 binary).
+
+## Configuration
+
+| env | default | what |
+|---|---|---|
+| `ARRA_SKILLS_HOME` | `~/.arra/skills` | holds `store/`, `sources.json`, `tombstones/` |
+| `ARRA_SKILLS_CLAUDE_DIR` | `~/.claude/skills` | the default read-only `claude` source (tests point it at a temp dir) |
+| `ARRA_PLUGIN_TIMEOUT_MS` | `5000` | arra's own handler timeout, not read here; a cold list takes about 40 ms |
+
+`~/.arra/skills/sources.json` is the registry (`{"sources":[{"id","path","writable"}]}`, first source wins a name). No file means the two defaults: `store` (writable) and `claude` (read-only). Only `store` is ever writable. Changes to the file or the shelves apply on the next call.
+
+## Safety
+
+- **Symlinked skill folders are normal** (66 of 493 on the real shelf). The skill folder is resolved first; a FILE whose real path leaves it is refused (403), and so are `..` segments and absolute paths (400). A skill is looked up by name, never joined into a path.
+- A SKILL.md that is itself a symlink out of its folder is listed with a warning but `get` and `file` refuse it.
+- `file` and `get` read text only, at most 1 MB; a binary file is refused with a message.
+- Dotfiles, `__pycache__`, `*.pyc` and `node_modules` are neither listed nor readable.
+- `remove` and `add` with `overwrite` never delete: the old folder moves to `<home>/tombstones/<name>-<YYYYMMDD-HHMMSS>/`. A skill of a read-only source cannot be removed or overwritten here; the error names the source.
+
+## Notes
+
+- **Live, not a snapshot.** Each call lists the source folders and stats every SKILL.md; a file is parsed again only when its path, mtime or size changed. New or edited skills show on the next call.
+- **Search is lexical.** Name x3, description x2, body x1 per query token, tokens from `Intl.Segmenter` (word granularity, so Thai splits into words), lowercased; a name that starts with the token earns a bonus, rarer tokens weigh more, and a skill that matches more of the tokens wins. The first body 100,000 characters of a skill are indexed. Vectors are not built.
+- **Frontmatter is forgiving.** A missing or different `name` falls back to the folder name; a missing `description` falls back to the first paragraph; YAML that is not strict is read line by line. Each case is a `warnings` entry, never an exclusion.
+- **Result keys.** A plugin result must not use the keys `ok`, `body` or `output` (arra reads them as its own), so SKILL.md text is returned as `content`.
+- **MCP has no `file` action.** `get` with `path` reads one file; the `file` route exists for HTTP.
+
+## Development
+
+```
+git clone https://github.com/Soul-Brews-Studio/arra-skills && cd arra-skills
+just test       # bun test --isolate tests/  (temp dirs only, the real shelf is never touched)
+just check      # parse every server file and page module, validate plugin.json
+just bench      # time list and search on the real shelf (read-only)
+just install    # copy this checkout to ~/.arra/plugins/skills
+```
+
+Files stay at 250 lines or fewer. The server side is `index.ts` plus `sk-*.ts`; the Studio page is `skills.mjs` and the `sk-*.mjs` modules listed in `plugin.json`.
