@@ -51,6 +51,17 @@ describe('hybrid search', () => {
     expect(both.score).toBeGreaterThan(lexOnly.score);
   });
 
+  test('a vector match outranks lexical-only matches that the lexical list put first', async () => {
+    skill(e.claude, 'forecast-a', { description: 'Weekly numbers' });
+    skill(e.claude, 'forecast-b', { description: 'Daily numbers' });
+    skill(e.claude, 'brolly', { description: 'Umbrella shop finder' });
+    const lexical = await ask('forecast umbrella');
+    expect(lexical.results.map((x: any) => x.name)).toEqual(['forecast-a', 'forecast-b', 'brolly']);
+    const r = await ask('forecast umbrella', fakeHost().host);
+    expect(r.results.map((x: any) => x.name)).toEqual(['brolly', 'forecast-a', 'forecast-b']);
+    expect(r.results[0]).toMatchObject({ matched: ['description', 'vector'] });
+  });
+
   test('a query that is near nothing does not return "the nearest skill": below the cosine floor is no match', async () => {
     shelf();
     const r = await ask('zzzz qqqq', fakeHost().host);

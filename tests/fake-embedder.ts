@@ -7,6 +7,7 @@ const CONCEPTS: string[][] = [
   ['kill', 'get rid', 'ฆ่า', 'orphan'],
   ['member', 'สมาชิก', 'group'],
   ['export', 'ส่งออก'],
+  ['umbrella', 'brolly'],
 ];
 export interface Call { texts: string[]; type?: string; model?: string }
 
