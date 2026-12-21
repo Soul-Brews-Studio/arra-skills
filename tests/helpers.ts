@@ -1,5 +1,5 @@
 // A throwaway shelf: ARRA_SKILLS_HOME and ARRA_SKILLS_CLAUDE_DIR point at temp dirs, so no test touches the real one.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { clearCache } from '../sk-shelf.ts';
@@ -35,5 +35,21 @@ export function skill(shelf: string, name: string, o: { description?: string; bo
 }
 
 /** Call a handler the way the loader does: an API route (query/body) or an MCP call (arguments in body). */
-export const api = (fn: (c: any) => any, query: Record<string, unknown> = {}, body?: unknown) => fn({ source: 'api', query, body });
-export const mcp = (fn: (c: any) => any, args: Record<string, unknown>) => fn({ source: 'mcp', args: [args], body: args });
+export const api = (fn: (c: any) => any, query: Record<string, unknown> = {}, body?: unknown, host?: unknown) => fn({ source: 'api', query, body, host });
+export const mcp = (fn: (c: any) => any, args: Record<string, unknown>, host?: unknown) => fn({ source: 'mcp', args: [args], body: args, host });
+
+/** Write sources.json with the default two shelves; `follow` is the `claude` source's follow_links_into (sources.json is the opt-in). */
+export function optIn(e: Env, follow: unknown) {
+  mkdirSync(e.home, { recursive: true });
+  const claude = { id: 'claude', path: e.claude, writable: false, follow_links_into: follow };
+  writeFileSync(join(e.home, 'sources.json'), JSON.stringify({ sources: [{ id: 'store', path: e.store, writable: true }, claude] }));
+}
+
+/** A shared SKILL.md in `target` that `shelf/<name>/SKILL.md` links to (a skill whose SKILL.md is a symlink). */
+export function linkedSkillMd(shelf: string, target: string, name: string, text = `---\nname: ${name}\ndescription: shared text of ${name}\n---\nshared body`) {
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, `${name}.md`), text);
+  mkdirSync(join(shelf, name), { recursive: true });
+  symlinkSync(join(target, `${name}.md`), join(shelf, name, 'SKILL.md'));
+  return join(shelf, name);
+}

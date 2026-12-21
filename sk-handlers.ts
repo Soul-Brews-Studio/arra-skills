@@ -3,12 +3,14 @@
 // It sends the returned object as JSON; { ok: false, status, error } is its error shape, and the keys `ok`, `body`
 // and `output` are the loader's own (a result must not use them: SKILL.md text is returned as `content`).
 import { SkillError } from './sk-files.ts';
+import type { HostLike } from './sk-vectors.ts';
 import { searchSkills } from './sk-search.ts';
 import { getSkill, listSkills, readSkillFile } from './sk-shelf.ts';
 import { addSource, sourcesOp } from './sk-sources.ts';
 import { addInline, removeSkill } from './sk-write.ts';
 
-export type Ctx = { source?: string; query?: Record<string, unknown>; body?: unknown; args?: unknown };
+// `host` is the SDK's ctx.host (docs/design/plugin-sdk-server.md in arra): only host.vector is used, for search.
+export type Ctx = { source?: string; query?: Record<string, unknown>; body?: unknown; args?: unknown; host?: HostLike };
 type In = Record<string, unknown>;
 
 const isObj = (v: unknown): v is In => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -30,7 +32,7 @@ async function run(c: Ctx, fn: (i: In) => unknown) {
 }
 
 export const list = (c: Ctx) => run(c, (i) => listSkills(typeof i.source_id === 'string' && i.source_id ? i.source_id : undefined));
-export const search = (c: Ctx) => run(c, (i) => searchSkills(i.q, i.k));
+export const search = (c: Ctx) => run(c, (i) => searchSkills(i.q, i.k, c.host));
 // get with a `path` reads that one file (an MCP agent has no `file` action); without it, the skill and all its files
 export const get = (c: Ctx) => run(c, (i) => (typeof i.path === 'string' && i.path ? readSkillFile(skillOf(i), i.path) : getSkill(skillOf(i))));
 export const file = (c: Ctx) => run(c, (i) => readSkillFile(skillOf(i), i.path));

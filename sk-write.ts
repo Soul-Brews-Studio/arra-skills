@@ -65,7 +65,7 @@ export function addInline(i: { name?: unknown; description?: unknown; body?: unk
     const old = inStore ? tombstone(target, name) : undefined;
     renameSync(tmp, target);
     const s = scan().skills.find((k) => k.name === name && k.source === STORE_ID);
-    return { added: name, source: STORE_ID, path: target, ...(old ? { replaced_to: old } : {}), skill: s ? view(s, listFiles(target, true)) : undefined };
+    return { added: name, source: STORE_ID, path: target, ...(old ? { replaced_to: old } : {}), skill: s ? view(s, listFiles(target, true, undefined, s.follow)) : undefined };
   } catch (e) {
     try { rmSync(tmp, { recursive: true }); } catch { /* the temp folder is ours; best effort */ }
     throw e;
