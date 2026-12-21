@@ -4,6 +4,12 @@
   "description": "Workspace > Skills: serve the agent skill shelf (~/.claude/skills and a writable store) live from disk over MCP and HTTP, search it in Thai or English, read any file, and add or register skills.",
   "entry": "./index.ts",
   "tier": "extra",
+  "sdk": "^0.2.2",
+  "host": {
+    "needs": [
+      "vector"
+    ]
+  },
   "pages": [
     {
       "path": "/map?view=skills",
@@ -29,7 +35,7 @@
       "name": "oracle_skills",
       "group": "skills",
       "handler": "skills",
-      "description": "The agent skill shelf of this machine, read live from disk. action=list (every skill: name, source, description, files, SKILL.md sha256), search (q, k=5: lexical, Thai or English), get (skill: SKILL.md text plus every file with size and sha256; with path, that one text file), add (inline: name, description, body, files; or from_path to register a folder of skills as a read-only source), remove (skill: store only, moved to tombstones), sources (op=list|add|remove).",
+      "description": "The agent skill shelf of this machine, read live from disk. action=list (every skill: name, source, description, files, SKILL.md sha256), search (q, k=5, Thai or English: lexical, blended with vectors when arra has an embedder; the answer says mode and why), get (skill: SKILL.md text plus every file with size and sha256; with path, that one text file), add (inline: name, description, body, files; or from_path to register a folder of skills as a read-only source), remove (skill: store only, moved to tombstones), sources (op=list|add|remove).",
       "inputSchema": {
         "type": "object",
         "properties": {

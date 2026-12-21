@@ -2,8 +2,12 @@
 // Intl.Segmenter (word granularity, so Thai splits into words), lowercased. A name that starts with a token earns a
 // prefix bonus; rarer tokens weigh more; a skill that matches more of the query tokens beats one that matches fewer.
 // The token counts of a skill are built once per SKILL.md version (they live on its cache entry in sk-shelf.ts).
+// When the host offers an embedder (sk-vectors.ts), the lexical ranking is blended with a vector ranking (sk-hybrid.ts)
+// and the answer says `mode: "hybrid"`; otherwise it is lexical only and says `mode: "lexical"` with the reason.
 import { SkillError } from './sk-files.ts';
-import { scan, type Entry, type Skill } from './sk-shelf.ts';
+import { blend } from './sk-hybrid.ts';
+import { scan, type Entry, type Shelf, type Skill } from './sk-shelf.ts';
+import { vectorsFor, type HostLike } from './sk-vectors.ts';
 
 const BODY_CAP = 100_000;   // characters of body indexed per skill: bounds the cold build on a shelf with giant skills
 const seg = new Intl.Segmenter(undefined, { granularity: 'word' });
@@ -42,20 +46,17 @@ function scoreToken(ix: Index, t: string): { name: number; desc: number; body: n
   return { name, desc, body: btf ? damp(btf) : 0 };
 }
 
-export function searchSkills(q: unknown, k: unknown) {
-  const query = typeof q === 'string' ? q.trim() : '';
-  if (!query) throw new SkillError(400, 'q is required (what you want to do, Thai or English)');
-  const kk = Math.min(50, Math.max(1, Number.isFinite(Number(k)) && k !== undefined && k !== '' ? Math.trunc(Number(k)) : 5));
-  const qt = [...new Set(tokens(query))];
-  const shelf = scan();
-  if (!qt.length) return { q: query, k: kk, mode: 'lexical', total: shelf.skills.length, results: [] };
+export interface Scored { s: Skill; score: number; matched: string[] }
+
+/** Every skill that matches at least one query token, best first. */
+export function lexicalRank(shelf: Shelf, qt: string[]): Scored[] {
   const rows = shelf.skills.map((s) => ({ s, ix: indexOf(s) }));
   const weight = new Map<string, number>();
   for (const t of qt) {
     const df = rows.filter(({ ix }) => ix.name.has(t) || ix.desc.has(t) || ix.body.has(t) || ix.nameText.includes(t)).length;
     weight.set(t, df ? 0.5 + Math.log(1 + rows.length / df) / Math.log(1 + rows.length) : 0);
   }
-  const scored = rows.map(({ s, ix }) => {
+  return rows.map(({ s, ix }) => {
     let total = 0, hits = 0;
     const matched = new Set<string>();
     for (const t of qt) {
@@ -67,10 +68,25 @@ export function searchSkills(q: unknown, k: unknown) {
     const score = total * (0.25 + 0.75 * (hits / qt.length));
     return { s, score, matched: ['name', 'description', 'body'].filter((f) => matched.has(f)) };
   }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score || (a.s.name < b.s.name ? -1 : 1));
-  return {
-    q: query, k: kk, mode: 'lexical', total: shelf.skills.length, matches: scored.length,
-    results: scored.slice(0, kk).map(({ s, score, matched }) => ({
-      name: s.name, source: s.source, score: Math.round(score * 100) / 100, matched, description: s.description.slice(0, 300), path: s.dir,
-    })),
-  };
+}
+
+const lexicalHit = ({ s, score, matched }: Scored) => ({
+  name: s.name, source: s.source, score: Math.round(score * 100) / 100, matched, description: s.description.slice(0, 300), path: s.dir,
+});
+
+/** `host` is the loader's `ctx.host`; without `host.vector` (or when the embedder fails) the answer is lexical and says why. */
+export async function searchSkills(q: unknown, k: unknown, host?: HostLike) {
+  const query = typeof q === 'string' ? q.trim() : '';
+  if (!query) throw new SkillError(400, 'q is required (what you want to do, Thai or English)');
+  const kk = Math.min(50, Math.max(1, Number.isFinite(Number(k)) && k !== undefined && k !== '' ? Math.trunc(Number(k)) : 5));
+  const qt = [...new Set(tokens(query))];
+  const shelf = scan();
+  if (!qt.length) return { q: query, k: kk, mode: 'lexical', total: shelf.skills.length, results: [] };
+  const lex = lexicalRank(shelf, qt);
+  const run = shelf.skills.length ? await vectorsFor(host, shelf.skills, query) : { reason: 'the shelf is empty' };
+  if ('reason' in run) {
+    return { q: query, k: kk, mode: 'lexical', reason: run.reason, total: shelf.skills.length, matches: lex.length, results: lex.slice(0, kk).map(lexicalHit) };
+  }
+  const { results, matches } = blend(lex, shelf.skills, run, kk);
+  return { q: query, k: kk, mode: 'hybrid', vectors: run.stats, total: shelf.skills.length, matches, results };
 }

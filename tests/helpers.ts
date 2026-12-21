@@ -35,8 +35,8 @@ export function skill(shelf: string, name: string, o: { description?: string; bo
 }
 
 /** Call a handler the way the loader does: an API route (query/body) or an MCP call (arguments in body). */
-export const api = (fn: (c: any) => any, query: Record<string, unknown> = {}, body?: unknown) => fn({ source: 'api', query, body });
-export const mcp = (fn: (c: any) => any, args: Record<string, unknown>) => fn({ source: 'mcp', args: [args], body: args });
+export const api = (fn: (c: any) => any, query: Record<string, unknown> = {}, body?: unknown, host?: unknown) => fn({ source: 'api', query, body, host });
+export const mcp = (fn: (c: any) => any, args: Record<string, unknown>, host?: unknown) => fn({ source: 'mcp', args: [args], body: args, host });
 
 /** Write sources.json with the default two shelves; `follow` is the `claude` source's follow_links_into (sources.json is the opt-in). */
 export function optIn(e: Env, follow: unknown) {
