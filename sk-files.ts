@@ -3,7 +3,7 @@
 // root; `..` segments and absolute paths are refused before the disk is touched.
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, parse, sep } from 'node:path';
 
 export const MAX_FILE = 1024 * 1024;
 const JUNK_DIRS = new Set(['__pycache__', 'node_modules']);
@@ -16,6 +16,21 @@ export class SkillError extends Error {
 export const isJunk = (name: string) => name.startsWith('.') || JUNK_DIRS.has(name) || name.endsWith('.pyc');
 
 export const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+/** `real` is `root` or lies under it: a path boundary, so "/root-evil" is not inside "/root". */
+export const isInside = (real: string, root: string) => real === root || real.startsWith(root.endsWith(sep) ? root : root + sep);
+
+/** The opted-in roots as real paths (a root that does not exist, or cannot be resolved, allows nothing). */
+export function realRoots(roots: readonly string[] = []): string[] {
+  const out: string[] = [];
+  for (const r of roots) {
+    try { const real = realpathSync(r); if (real !== parse(real).root) out.push(real); } catch { /* missing root: nothing to follow into */ }
+  }
+  return out;
+}
+
+/** True when `real` is inside the skill's own root or inside one of the opted-in roots. */
+export const allowed = (real: string, root: string, follow: readonly string[]) => isInside(real, root) || follow.some((r) => isInside(real, r));
 
 /** A path inside a skill, as written by a caller. Returns its segments or throws a 400 SkillError. */
 export function cleanRel(rel: unknown): string[] {
@@ -31,13 +46,15 @@ export function cleanRel(rel: unknown): string[] {
 }
 
 /** The real path of `rel` under the skill dir `dir`, guaranteed to be a regular file inside the skill's real root. */
-export function resolveInside(dir: string, rel: unknown): { real: string; rel: string; size: number } {
+export function resolveInside(dir: string, rel: unknown, follow: readonly string[] = []): { real: string; rel: string; size: number } {
   const parts = cleanRel(rel);
   let root: string;
   try { root = realpathSync(dir); } catch { throw new SkillError(404, `skill folder is gone: ${dir}`); }
   let real: string;
   try { real = realpathSync(join(root, ...parts)); } catch { throw new SkillError(404, `no such file in the skill: ${parts.join('/')}`); }
-  if (real !== root && !real.startsWith(root + sep)) throw new SkillError(403, `refused: ${parts.join('/')} resolves outside the skill folder`);
+  if (!allowed(real, root, realRoots(follow))) {
+    throw new SkillError(403, `refused: ${parts.join('/')} resolves outside the skill folder (to follow links into a folder, list it in follow_links_into for this skill's source in sources.json)`);
+  }
   const st = statSync(real);
   if (!st.isFile()) throw new SkillError(400, `${parts.join('/')} is not a regular file`);
   return { real, rel: parts.join('/'), size: st.size };
@@ -56,9 +73,10 @@ export function readText(real: string, size: number, label: string): { text: str
 /** Every file of a skill, SKILL.md first, then the rest sorted. Symlinks that leave the root, and junk, are left out;
  *  a symlinked folder inside the skill is not followed. `hash` adds size + sha256 per file (what `get` returns). */
 export interface FileEntry { path: string; size?: number; sha256?: string }
-export function listFiles(dir: string, hash = false, limit = 2000): FileEntry[] {
+export function listFiles(dir: string, hash = false, limit = 2000, follow: readonly string[] = []): FileEntry[] {
   let root: string;
   try { root = realpathSync(dir); } catch { return []; }
+  const roots = realRoots(follow);
   const out: FileEntry[] = [];
   const walk = (abs: string, rel: string) => {
     let entries;
@@ -72,7 +90,7 @@ export function listFiles(dir: string, hash = false, limit = 2000): FileEntry[] 
       if (e.isSymbolicLink()) {
         try {
           const real = realpathSync(full);
-          if (real !== root && !real.startsWith(root + sep)) continue;
+          if (!allowed(real, root, roots)) continue;
           if (lstatSync(full).isDirectory() || !statSync(real).isFile()) continue;
           isFile = true;
         } catch { continue; }
