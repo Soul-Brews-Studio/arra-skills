@@ -19,6 +19,10 @@ test:
 bench:
     bun scripts/bench.ts
 
+# plugin search of a running arra vs lexical-only on ten real queries: just compare --url http://127.0.0.1:47778
+compare *ARGS:
+    bun scripts/compare.ts {{ARGS}}
+
 # copy this checkout into arra's plugin folder (a no-op when it already is that folder)
 install:
     #!/usr/bin/env bash
