@@ -100,8 +100,11 @@ git clone https://github.com/Soul-Brews-Studio/arra-skills && cd arra-skills
 just test       # bun test --isolate tests/  (temp dirs only, the real shelf is never touched)
 just check      # parse every server file and page module, validate plugin.json
 just bench      # time list and search on the real shelf (read-only)
+just compare    # plugin search of a running arra vs lexical-only, top 3 of ten real queries (read-only)
 just install    # copy this checkout to ~/.arra/plugins/skills
 ```
+
+`just compare` (or `bun scripts/compare.ts --url http://127.0.0.1:47778 [-k 3] ["query" ...]`) runs on the machine arra runs on: it prints the plugin's top 3 (from `/api/v1/plugins/skills/search`, hybrid when arra has an embedder) beside the lexical-only top 3 of the same shelf, then how often the two agree. A plugin that answered lexical says why; different skill counts on the two sides print a warning.
 
 Files stay at 250 lines or fewer. The server side is `index.ts` plus `sk-*.ts`; the Studio page is `skills.mjs` and the `sk-*.mjs` modules listed in `plugin.json`.
 
