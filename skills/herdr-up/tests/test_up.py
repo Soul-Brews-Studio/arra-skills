@@ -60,10 +60,14 @@ scrumgn = [A("siang", calls=0, guard="Discord body (comes back deaf)")]
 up_move, _, _, _ = up.classify(local=[], scrum=scrumgn, cap=5, named=["siang"])
 ok("named cannot move a Discord body", up_move == [])
 
-# --- protect: the never-move reasons (all short-circuit before has_channels) -
+# --- protect: the never-move reasons ----------------------------------------
+up.has_channels = lambda *a, **k: False   # keep every protect() test off live herdr
 up.SELF_PANE = "w1:p1"
+up.UP_SESSION = "local-sess"
 self_ag = {**A("me"), "pane": "w1:p1", "ws": "w1"}
-ok("the pane running the skill is protected", up.protect(self_ag, "default", {}) == "runs /herdr-up")
+ok("the running pane is protected in Local", up.protect(self_ag, "local-sess", {}) == "runs /herdr-up")
+ok("same pane id in scrum is NOT self (ids repeat across sessions)",
+   up.protect({**self_ag, "calls": 9}, "scrum", {}) != "runs /herdr-up")
 up.SELF_PANE = ""
 
 ok("a working agent is protected", up.protect(A("w", status="working"), "s", {}).startswith("working"))
@@ -76,8 +80,15 @@ sidecar = {"wX": [{"pane_id": "wX:p1"}, {"pane_id": "wX:p2"}]}
 ok("a space with a second pane is protected", up.protect(A("web"), "s", sidecar).startswith("space has a second pane"))
 
 # a clean agent reaches the Discord check; stub it so the test stays off live herdr.
-up.has_channels = lambda *a, **k: False
 ok("a clean idle agent is not protected", up.protect(A("clean"), "s", {"wX": [{"pane_id": "wX:p1"}]}) == "")
+
+# --- broadcast filter: answering a ⌘J/⌘L or an agent line is not work -------
+ok("⌘L line is a broadcast", up._is_broadcast("[⌘L from neo-oracle · nat@m5 → here] do X"))
+ok("⌘J line is a broadcast", up._is_broadcast("[⌘J from nat@m5 → session] do X"))
+ok("an agent relay (, AI]) is a broadcast", up._is_broadcast("[nat-oracle, AI] please mend"))
+ok("an agent relay ((AI)) is a broadcast", up._is_broadcast("[blender-oracle (AI), m5 w4:p2] report"))
+ok("a real Nat prompt is not a broadcast", not up._is_broadcast("add a t shortcut to the theme switcher"))
+ok("a bracketed but non-AI line is not a broadcast", not up._is_broadcast("[note] remember to build first"))
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

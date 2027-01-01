@@ -19,7 +19,9 @@ python3 -I $R --cap 5         # most warm agents kept in Local (default 5; time 
 
 ## What it does
 
-- **Local** = the base herdr session `default` (the "Local" group in the sidebar).
+- **Local** = the herdr session the skill is **run from** (`HERDR_SESSION`, else derived from the socket
+  path, else `laris-co`). On m5 the "Local" group in the sidebar is session **`laris-co`**, not `default`
+  (which is empty). It **refuses `--go` when Local holds no agents** — that is almost always the wrong session.
 - **scrum** = the session labelled "scrum projects" (session `scrum`).
 - Override with `HERDR_UP_LOCAL` / `HERDR_UP_SCRUM` for a scratch test.
 
@@ -32,8 +34,9 @@ ones than seats, the time wins — it says so and moves nobody who is still warm
 ## How activity is measured
 
 From the agent's **transcript**, not herdr's `idle` — a `⌘J`/`⌘L` broadcast wakes every session at once, so
-`idle` lies. The count is **assistant `tool_use` events in the last `--stale` minutes** (`active.py`'s method,
-~1 s for 30 agents). A broadcast line is a *user* message, never a tool call, so it never counts as work.
+`idle` lies. The count is **assistant `tool_use` events in the last `--stale` minutes**, but **only in turns
+whose prompt is not a broadcast** (`[⌘J …`, `[⌘L …`) **and not a line from another agent** (`[name, AI]`,
+`[name (AI) …]`). Answering a broadcast is not work — an agent that only replied to a ⌘L does not stand up.
 
 ## Never moved (protected)
 
@@ -51,8 +54,11 @@ Unsure → protect. The plan lists every protected agent with its reason.
 
 - Each move is `herdr-promote <ws> --from <src> --to <dst>`, **one at a time** (which ends the agent, waits
   until its id is gone, and resumes it in the target with the same id — see [/herdr-promote](../herdr-promote/SKILL.md)).
-- `--go` **refuses** when another agent is already moving: a claim file under `/opt/tmp/the-one/now/`. It writes
-  its own claim for the run and removes it at the end.
+- `--go` **refuses** when another agent is already moving: its **own lock** `/opt/tmp/the-one/now/herdr-move.lock`
+  (pid + time; a dead pid is stale and taken). It does not read the other DOER/DONE log files in that folder.
+  It also refuses when Local holds no agents.
+- After each move it **finds the resumed id in the target and sets the agent name again** (a resume clears it —
+  `rename_after_move` in `up.py`), then prints a line to tell Nat if the permission mode changed on resume.
 - After a move: one process per id, **set the agent name again** (a resume clears it), run the sidebar mark
   (`~/.local/share/scrum-board/marks.py`), and **tell Nat any permission mode that changed** (a resume may drop
   `--dangerously-skip-permissions`).
