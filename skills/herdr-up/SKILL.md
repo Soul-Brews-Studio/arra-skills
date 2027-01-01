@@ -54,11 +54,18 @@ Unsure → protect. The plan lists every protected agent with its reason.
 
 - Each move is `herdr-promote <ws> --from <src> --to <dst>`, **one at a time** (which ends the agent, waits
   until its id is gone, and resumes it in the target with the same id — see [/herdr-promote](../herdr-promote/SKILL.md)).
+  That ends-then-resumes can take **well over 15 s**, so the move runs with a **600 s timeout** and is never killed
+  mid-resume (`promote` in `up.py`).
+- **Confirm, then continue.** After each promote it checks the exit code and then **waits until the id is really
+  back in the target** (`wait_resumed` — one process, `agent_session` set). If the move errored or the id never
+  appears, it **STOPS at that move** and prints the id and the exact `maw herdr ticket open …` line to resume it
+  by hand — it does not move on and leave an agent ended.
+- **Name + permission mode.** Only once the id is confirmed does it set the agent name again (a resume clears it)
+  and print the **permission mode before → after** (a resume can drop `--dangerously-skip-permissions`); it flags
+  a change for Nat.
 - `--go` **refuses** when another agent is already moving: its **own lock** `/opt/tmp/the-one/now/herdr-move.lock`
   (pid + time; a dead pid is stale and taken). It does not read the other DOER/DONE log files in that folder.
   It also refuses when Local holds no agents.
-- After each move it **finds the resumed id in the target and sets the agent name again** (a resume clears it —
-  `rename_after_move` in `up.py`), then prints a line to tell Nat if the permission mode changed on resume.
 - After a move: one process per id, **set the agent name again** (a resume clears it), run the sidebar mark
   (`~/.local/share/scrum-board/marks.py`), and **tell Nat any permission mode that changed** (a resume may drop
   `--dangerously-skip-permissions`).

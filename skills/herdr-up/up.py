@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 SELF_PANE = os.environ.get("HERDR_PANE_ID", "")            # the pane running this skill — never moved
 ENV = {k: v for k, v in os.environ.items() if k not in ("HERDR_PANE_ID", "HERDR_SOCKET_PATH")}
@@ -141,13 +142,13 @@ def activity(sid, cut):
     return n, loc
 
 
-def has_channels(session, pane):
-    """True when the agent is a Discord body (--channels / DISCORD_BOT_TOKEN): it comes back deaf."""
+def _proc_blob(session, pane):
+    """The cmdline + env of every process in the pane's foreground group, joined. '' on failure."""
     try:
         info = (json.loads(run(["herdr", "--session", session, "pane", "process-info", "--pane", pane]))
                 .get("result") or {}).get("process_info") or {}
     except Exception:
-        return False
+        return ""
     pgid = info.get("foreground_process_group_id")
     blobs = [p.get("cmdline", "") for p in (info.get("foreground_processes") or [])]
     pids = set()
@@ -156,10 +157,24 @@ def has_channels(session, pane):
         pids.update(run(["pgrep", "-g", str(pgid)], timeout=6).split())
     for pid in pids:
         blobs.append(run(["ps", "-Eo", "command=", "-p", pid], timeout=5))  # -E: env + command
-    joined = "\n".join(blobs)
+    return "\n".join(blobs)
+
+
+def has_channels(session, pane):
+    """True when the agent is a Discord body (--channels / DISCORD_BOT_TOKEN): it comes back deaf."""
+    joined = _proc_blob(session, pane)
     if "--channels" in joined or "plugin:discord" in joined:
         return True
     return any(m.group(1) for m in re.finditer(r"DISCORD_BOT_TOKEN=(\S*)", joined))
+
+
+def perm_mode(session, pane):
+    """The agent's permission mode from its claude argv: bypass / a named mode / default."""
+    joined = _proc_blob(session, pane)
+    if "--dangerously-skip-permissions" in joined:
+        return "bypass (--dangerously-skip-permissions)"
+    m = re.search(r"--permission-mode[= ](\S+)", joined)
+    return m.group(1) if m else "default"
 
 
 def protect(ag, session, pane_map):
@@ -188,18 +203,20 @@ def classify(local, scrum, cap, named):
     def hit(a):
         return a["name"] in named or any(n in a["name"] for n in named)
 
-    if named:
-        up = [a for a in scrum if not a["guard"] and hit(a)]
-    else:
-        up = [a for a in scrum if not a["guard"] and a["calls"] > 0]
-    up.sort(key=lambda a: a["calls"], reverse=True)
+    held = [a for a in (local + scrum) if a["guard"]]
 
+    if named:
+        # a name Nat gives goes up whatever the cap, and nobody is sent down in the same run.
+        up_move = [a for a in scrum if not a["guard"] and hit(a)]
+        up_move.sort(key=lambda a: a["calls"], reverse=True)
+        return up_move, [], [], held
+
+    up = [a for a in scrum if not a["guard"] and a["calls"] > 0]
+    up.sort(key=lambda a: a["calls"], reverse=True)
     warm_local = [a for a in local if a["calls"] > 0]
     seats = max(0, cap - len(warm_local))           # warm Local agents keep their seats
     up_move, up_wait = up[:seats], up[seats:]
-
     down = [a for a in local if not a["guard"] and a["calls"] == 0]
-    held = [a for a in (local + scrum) if a["guard"]]
     return up_move, up_wait, down, held
 
 
@@ -220,13 +237,56 @@ def lock_alive():
         return False                                 # stale, ours to take
 
 
-def rename_after_move(to_session, sid, name):
-    """A resume clears the agent name; find the moved id in the target and set it again."""
-    for a in agents(to_session):
-        if a["sid"] == sid:
-            run(["herdr", "--session", to_session, "agent", "rename", a["pane"], name])
-            return a["pane"]
-    return None
+def promote(ws, src, dst):
+    """Run herdr-promote with a long timeout — it ends the agent then resumes it, which can take
+    well over 15 s. NEVER kill it mid-move. Returns (returncode, combined output)."""
+    try:
+        r = subprocess.run(["herdr-promote", ws, "--from", src, "--to", dst],
+                           env=ENV, capture_output=True, text=True, timeout=600)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+    except subprocess.TimeoutExpired:
+        return 124, "herdr-promote did not return within 600 s"
+    except Exception as e:  # noqa: BLE001
+        return 1, str(e)
+
+
+def wait_resumed(session, sid, secs=120, poll=3):
+    """Poll the target session until the id is really there (one process, agent_session set).
+    Returns the agent dict, or None if it never appears (the move was cut off / failed)."""
+    end = time.monotonic() + secs
+    while True:
+        for a in agents(session):
+            if a["sid"] == sid:
+                return a
+        if time.monotonic() >= end:
+            return None
+        time.sleep(poll)
+
+
+def do_move(a, src, dst):
+    """Move one space; confirm the id really resumed in dst, then rename + report perm before→after.
+    Returns False to STOP the whole run (a move that errored or was never confirmed)."""
+    before = perm_mode(src, a["pane"])
+    print(f"\n→ {a['name']} ({a['ws']}): {src} → {dst}   permission mode before: {before}")
+    rc, out = promote(a["ws"], src, dst)          # long timeout: never killed mid-resume
+    for line in (out.strip().splitlines()[-3:] if out.strip() else []):
+        print(f"    {line}")
+    resume = (f"maw herdr ticket open {a['cwd']} --repo {a['cwd']} "
+              f"--session {dst} --session-id {a['sid']}")
+    if rc != 0:
+        print(f"  ✗ herdr-promote exited {rc} — STOP. Resume by hand:\n    {resume}", file=sys.stderr)
+        return False
+    moved = wait_resumed(dst, a["sid"])           # wait until the id is REALLY there
+    if not moved:
+        print(f"  ✗ id {a['sid']} not in {dst} within 120 s — the move may have been cut off. STOP.\n"
+              f"    {resume}", file=sys.stderr)
+        return False
+    run(["herdr", "--session", dst, "agent", "rename", moved["pane"], a["name"]])  # resume clears the name
+    after = perm_mode(dst, moved["pane"])
+    flag = "  ⚠ changed — tell Nat" if before != after else ""
+    print(f"  ✓ {a['name']} at {moved['pane']} in {dst}, name set.  "
+          f"permission mode: {before} → {after}{flag}")
+    return True
 
 
 def main():
@@ -293,7 +353,7 @@ def main():
     if not go:
         return 0
 
-    # --- --go: move, one at a time, behind the lock ---
+    # --- --go: move each space, confirm the id really resumed, STOP at the first that is not ---
     if empty_local:
         print(f"\n✗ refusing --go: Local session {UP_SESSION!r} holds 0 agents (wrong session).", file=sys.stderr)
         return 2
@@ -304,25 +364,24 @@ def main():
     with open(LOCK, "w") as h:
         h.write(f"pid {os.getpid()} pane {SELF_PANE} "
                 f"at {dt.datetime.now().astimezone().strftime('%Y-%m-%d %H:%M:%S')}\n")
+
+    moved_any = False
     try:
         for a in up_move:
-            print(f"\n→ up {a['name']} ({a['ws']})")
-            print(run(["herdr-promote", a["ws"], "--from", DOWN_SESSION, "--to", UP_SESSION]))
-            p = rename_after_move(UP_SESSION, a["sid"], a["name"])          # a resume clears the name
-            print(f"  set name {a['name']} at {p or '?'} in {UP_SESSION}; "
-                  f"if its permission mode changed on resume, tell Nat")
+            if not do_move(a, DOWN_SESSION, UP_SESSION):
+                return 1
+            moved_any = True
         for a in down:
-            print(f"\n→ down {a['name']} ({a['ws']})")
-            print(run(["herdr-promote", a["ws"], "--from", UP_SESSION, "--to", DOWN_SESSION]))
-            p = rename_after_move(DOWN_SESSION, a["sid"], a["name"])
-            print(f"  set name {a['name']} at {p or '?'} in {DOWN_SESSION}; "
-                  f"if its permission mode changed on resume, tell Nat")
+            if not do_move(a, UP_SESSION, DOWN_SESSION):
+                return 1
+            moved_any = True
     finally:
         try:
             os.remove(LOCK)
         except OSError:
             pass
-    print("\ndone. Now run the sidebar mark: python3 ~/.local/share/scrum-board/marks.py")
+    if moved_any:
+        print("\ndone. Now run the sidebar mark: python3 ~/.local/share/scrum-board/marks.py")
     return 0
 
 

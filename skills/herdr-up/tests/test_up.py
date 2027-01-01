@@ -90,5 +90,43 @@ ok("an agent relay ((AI)) is a broadcast", up._is_broadcast("[blender-oracle (AI
 ok("a real Nat prompt is not a broadcast", not up._is_broadcast("add a t shortcut to the theme switcher"))
 ok("a bracketed but non-AI line is not a broadcast", not up._is_broadcast("[note] remember to build first"))
 
+# --- named goes up even with Local full, and nobody goes down that run --------
+full_local = [A(f"l{i}", calls=5) for i in range(8)]
+up_move, up_wait, down, held = up.classify(full_local, scrum, cap=5, named=["s3"])
+ok("a named agent goes up even with Local full", [a["name"] for a in up_move] == ["s3"])
+ok("no one is sent down in a named run", down == [])
+
+# --- the move path: long timeout, confirm the id, STOP when it is not there ---
+captured = {}
+
+
+class _FakeProc:
+    returncode, stdout, stderr = 0, "✓ ok", ""
+
+
+def _fake_subproc_run(args, **kw):
+    captured.update(kw)
+    return _FakeProc()
+
+
+up.subprocess.run = _fake_subproc_run
+rc, _ = up.promote("w9", "scrum", "laris-co")
+ok("herdr-promote gets a long timeout (>=180s), never killed mid-resume", captured.get("timeout", 0) >= 180)
+ok("promote returns rc 0 on success", rc == 0)
+
+up.perm_mode = lambda s, p: "bypass"
+up.run = lambda *a, **k: ""
+up.wait_resumed = lambda s, sid, **k: {"pane": "w2:p1", "sid": sid, "name": "x"}
+
+up.promote = lambda ws, src, dst: (0, "✓ moved")
+ok("do_move returns True when the id resumes", up.do_move(A("s0"), "scrum", "laris-co") is True)
+
+up.promote = lambda ws, src, dst: (2, "boom")                      # herdr-promote failed
+ok("do_move STOPS when herdr-promote exits non-zero", up.do_move(A("s0"), "scrum", "laris-co") is False)
+
+up.promote = lambda ws, src, dst: (0, "✓ some-other-id")           # says ok, but for another id
+up.wait_resumed = lambda s, sid, **k: None                         # the id never appears
+ok("do_move STOPS when the id never appears in the target", up.do_move(A("s0"), "scrum", "laris-co") is False)
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
