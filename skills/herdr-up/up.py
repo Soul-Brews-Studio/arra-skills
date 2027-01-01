@@ -168,12 +168,12 @@ def protect(ag, session, pane_map):
     Pane ids repeat across sessions, so the self-guard only applies in Local (the running session);
     SELF_PANE could otherwise collide with a same-numbered pane in scrum.
     """
+    if any(k in ag["name"].lower() for k in NEVER):
+        return "nat-oracle / laris-team"
     if ag["pane"] == SELF_PANE and session == UP_SESSION:
         return "runs /herdr-up"
     if ag["status"] in ("working", "blocked"):
         return f"{ag['status']} (busy / waiting on Nat)"
-    if any(k in ag["name"].lower() for k in NEVER):
-        return "nat-oracle / laris-team"
     side = [p for p in pane_map.get(ag["ws"], []) if p.get("pane_id") != ag["pane"]]
     if side:
         return f"space has a second pane ({side[0].get('pane_id')})"
